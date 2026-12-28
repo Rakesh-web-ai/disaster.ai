@@ -1,0 +1,250 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Incident #{{ report.id }} Brief — Disaster.AI EOC{% endblock %}
+
+{% block content %}
+<div class="page-hero">
+    <div>
+        <div class="small muted"><a href="/history/">&larr; Back to Incident Archive</a></div>
+        <h1 style="margin-top:0.2rem;">Incident #{{ report.id }}: {{ report.disaster_type }}</h1>
+        <p>
+            {{ report.location_name|default:"Coordinates Logged" }}
+            {% if report.latitude and report.longitude %} (<span class="mono">{{ report.latitude }}, {{ report.longitude }}</span>){% endif %}
+            &bull; Logged <span class="mono">{{ report.created_at|date:"Y-m-d H:i" }} UTC</span>
+            &bull; Reporter: {{ report.reported_by.username|default:"Citizen Responder" }}
+        </p>
+    </div>
+    <div class="chip-row no-print" style="margin-bottom:0;">
+        <button type="button" class="btn btn-sm" id="detail-speak-btn">Read Aloud</button>
+        <button type="button" class="btn btn-sm" id="detail-copy-btn">Copy SOS Brief</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">Print / PDF Brief</button>
+    </div>
+</div>
+
+<!-- SUMMARY BANNER -->
+<div class="alert-banner info">
+    <div style="display:flex;align-items:center;gap:1rem;flex-wrap:wrap;">
+        <img id="detail-header-img" src="{% if report.image %}{{ report.image.url }}{% else %}{% static 'img/hero_disaster_bg.jpg' %}{% endif %}" alt="{{ report.disaster_type }}" style="width:82px;height:82px;object-fit:cover;border-radius:10px;border:1px solid rgba(6,182,212,0.4);">
+        <div>
+            <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.3rem;">
+                <span class="badge {% if report.severity == 'Critical' %}badge-critical{% elif report.severity == 'High' %}badge-high{% elif report.severity == 'Medium' %}badge-medium{% elif report.severity == 'Low' %}badge-low{% else %}badge-unknown{% endif %}">
+                    {{ report.severity }}
+                </span>
+                <span class="badge badge-cyan">Risk {{ report.risk_score }}/100</span>
+                <span class="badge badge-unknown">{{ report.ai_provider }}</span>
+                <span class="badge badge-unknown">{{ report.get_status_display }}</span>
+            </div>
+            <div style="font-weight:700;font-size:1.05rem;">{{ report.evacuation_posture }}</div>
+            <div class="small" style="margin-top:0.25rem;">{{ report.ai_summary|default:report.description }}</div>
+        </div>
+    </div>
+</div>
+
+<div class="two-col" style="margin-bottom:1.25rem;">
+    <!-- LEFT: SITUATION + WORKFLOW + IMAGE -->
+    <div class="panel">
+        <div class="panel-header">
+            <div class="panel-title">Situation &amp; Responder Dispatch Log</div>
+        </div>
+        <p style="margin-top:0;"><b>Reported Situation:</b><br>{{ report.description }}</p>
+        <div class="small muted mono" style="margin-bottom:0.8rem;">
+            Affected: {{ report.people_affected }} &bull; Injuries: {{ report.injuries_reported|yesno:"Yes,No" }} &bull; Trapped: {{ report.trapped_reported|yesno:"Yes,No" }} &bull; Latency: {{ report.latency_ms }} ms
+        </div>
+
+        {% if report.image %}
+        <div style="margin-bottom:1rem;">
+            <div class="small muted" style="margin-bottom:0.35rem;">UPLOADED EVIDENCE PHOTO</div>
+            <img src="{{ report.image.url }}" alt="Incident evidence" style="max-width:100%;max-height:260px;border-radius:10px;border:1px solid var(--border);">
+        </div>
+        {% endif %}
+
+        <form id="status-update-form" class="no-print">
+            <label class="field-label" for="detail-status">Workflow Status</label>
+            <select id="detail-status" class="select" style="margin-bottom:0.75rem;">
+                <option value="reported" {% if report.status == 'reported' %}selected{% endif %}>Reported</option>
+                <option value="verified" {% if report.status == 'verified' %}selected{% endif %}>Verified</option>
+                <option value="dispatched" {% if report.status == 'dispatched' %}selected{% endif %}>Dispatched</option>
+                <option value="resolved" {% if report.status == 'resolved' %}selected{% endif %}>Resolved</option>
+            </select>
+
+            <label class="field-label" for="detail-notes">Responder Dispatch Notes</label>
+            <textarea id="detail-notes" class="textarea" style="min-height:80px;" placeholder="Log dispatched units, road conditions, or handoff notes...">{{ report.responder_notes }}</textarea>
+
+            <button type="submit" class="btn btn-primary btn-sm" style="margin-top:0.7rem;">Save Dispatch Update</button>
+        </form>
+    </div>
+
+    <!-- RIGHT: MAP & WEATHER SNAPSHOT -->
+    <div class="panel">
+        <div class="panel-header">
+            <div class="panel-title">Geospatial Pin &amp; Environmental Snapshot</div>
+        </div>
+        <div id="detail-map" class="map-box" style="height:260px;"></div>
+
+        {% if report.weather_snapshot.available %}
+        <div style="margin-top:0.85rem;padding:0.75rem;border-radius:10px;background:rgba(6,10,20,0.7);border:1px solid var(--border);">
+            <div class="small muted">WEATHER AT TIME OF REPORT</div>
+            <div style="font-weight:600;margin-top:0.2rem;">
+                {{ report.weather_snapshot.condition }} &bull; {{ report.weather_snapshot.temperature_c }}&deg;C &bull; {{ report.weather_snapshot.risk_level }}
+            </div>
+            <div class="small mono muted">
+                Wind {{ report.weather_snapshot.wind_kmh }} km/h &bull; Precip {{ report.weather_snapshot.precipitation_mm }} mm/h &bull; Humidity {{ report.weather_snapshot.humidity_pct }}%
+            </div>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- TRIAGE CHECKLISTS & RESOURCES -->
+<div class="two-col" style="margin-bottom:1.25rem;">
+    <div class="panel">
+        <div class="panel-header"><div class="panel-title">Immediate Actions &amp; Critical Warnings</div></div>
+        <ul style="margin:0 0 1rem 1.15rem;padding:0;">
+            {% for a in report.actions_json %}
+            <li style="margin-bottom:0.4rem;">{{ a }}</li>
+            {% empty %}
+            <li class="muted">No immediate action items recorded.</li>
+            {% endfor %}
+        </ul>
+        {% for w in report.warnings_json %}
+        <div class="warning-item">{{ w }}</div>
+        {% endfor %}
+    </div>
+
+    <div class="panel">
+        <div class="panel-header"><div class="panel-title">Resources, First Aid &amp; Nearest Facilities</div></div>
+        {% for r in report.resources_json %}
+        <div class="facility-row">
+            <span><b>{{ r.item|default:r }}</b>{% if r.quantity %} <span class="small muted mono">({{ r.quantity }})</span>{% endif %}</span>
+            {% if r.priority %}<span class="badge {% if r.priority == 'Critical' %}badge-critical{% elif r.priority == 'High' %}badge-high{% else %}badge-medium{% endif %}">{{ r.priority }}</span>{% endif %}
+        </div>
+        {% endfor %}
+
+        {% if report.first_aid_json %}
+        <h3 style="font-size:0.95rem;margin-top:0.9rem;">First-Aid Protocol</h3>
+        <ul style="margin:0.35rem 0 0.85rem 1.15rem;padding:0;font-size:0.88rem;">
+            {% for fa in report.first_aid_json %}<li>{{ fa }}</li>{% endfor %}
+        </ul>
+        {% endif %}
+
+        {% if report.nearby_facilities_json %}
+        <h3 style="font-size:0.95rem;">Nearest Facilities</h3>
+        {% for f in report.nearby_facilities_json|slice:":5" %}
+        <div class="facility-row">
+            <div>
+                <div style="font-weight:600;font-size:0.86rem;">{{ f.name }}</div>
+                <div class="small muted">{{ f.category }} &bull; <span class="mono">{{ f.distance_km }} km {{ f.bearing }}</span></div>
+            </div>
+            <a href="{{ f.directions_url }}" target="_blank" rel="noopener" class="btn btn-sm">Route</a>
+        </div>
+        {% endfor %}
+        {% endif %}
+    </div>
+</div>
+
+<!-- PERSISTED COPILOT CHAT -->
+<div class="panel no-print">
+    <div class="panel-header">
+        <div class="panel-title">Persisted Survival &amp; Dispatch Copilot</div>
+        <span class="small muted">Context-locked to Incident #{{ report.id }}</span>
+    </div>
+    <div class="chat-box" id="detail-chat-box">
+        {% for m in chat_messages %}
+        <div class="chat-msg {{ m.role }}">{{ m.content }}{% if m.provider and m.role == 'assistant' %}
+
+— {{ m.provider }}{% endif %}</div>
+        {% empty %}
+        <div class="chat-msg assistant">Copilot ready. Ask follow-up questions about evacuation, trauma first-aid, or staging resources for Incident #{{ report.id }}.</div>
+        {% endfor %}
+    </div>
+    <form id="detail-chat-form" style="display:flex;gap:0.5rem;">
+        <input type="text" id="detail-chat-input" class="input" placeholder="Ask follow-up emergency question...">
+        <button type="submit" class="btn btn-primary btn-sm">Send</button>
+    </form>
+</div>
+
+{{ report_data|json_script:"detail-report-data" }}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+    const report = JSON.parse(document.getElementById('detail-report-data').textContent);
+    const headerImg = document.getElementById('detail-header-img');
+    if (headerImg && !report.image_url) {
+        headerImg.src = window.EOC.disasterImageUrl(report.disaster_type);
+    }
+
+    const hasCoords = report.latitude !== null && report.longitude !== null;
+    const map = window.EOC.createMap('detail-map', hasCoords ? [report.latitude, report.longitude] : [20.59, 78.96], hasCoords ? 13 : 4);
+    if (hasCoords) {
+        L.marker([report.latitude, report.longitude]).addTo(map)
+            .bindPopup(`<b>#${report.id} ${window.EOC.escapeHtml(report.disaster_type)}</b>`).openPopup();
+        (report.nearby_facilities || []).slice(0, 6).forEach((f) => {
+            L.circleMarker([f.lat, f.lon], { color: '#10b981', radius: 6 })
+                .addTo(map)
+                .bindPopup(`${window.EOC.escapeHtml(f.name)} (${f.distance_km} km)`);
+        });
+    }
+
+    document.getElementById('status-update-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        try {
+            await window.EOC.fetchJson(`/api/incidents/${report.id}/status/`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    status: document.getElementById('detail-status').value,
+                    responder_notes: document.getElementById('detail-notes').value
+                })
+            });
+            window.EOC.showToast('Dispatch status & notes saved', 'success');
+        } catch (err) {
+            window.EOC.showToast(`Save failed: ${err.message}`, 'error');
+        }
+    });
+
+    document.getElementById('detail-copy-btn').addEventListener('click', async () => {
+        const text = `EMERGENCY #${report.id} [${report.disaster_type} - ${report.severity}]: ${report.evacuation_posture}. Loc: ${report.location_name || report.latitude + ',' + report.longitude}. ${report.description}`;
+        await navigator.clipboard.writeText(text);
+        window.EOC.showToast('SOS brief copied', 'success');
+    });
+    document.getElementById('detail-speak-btn').addEventListener('click', () => {
+        if (!('speechSynthesis' in window)) return;
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(new SpeechSynthesisUtterance(
+            `${report.disaster_type}, ${report.severity} severity. ${report.evacuation_posture}. ${(report.actions || []).join('. ')}`
+        ));
+    });
+
+    const chatBox = document.getElementById('detail-chat-box');
+    const chatInput = document.getElementById('detail-chat-input');
+    document.getElementById('detail-chat-form').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const q = chatInput.value.trim();
+        if (!q) return;
+        const uEl = document.createElement('div');
+        uEl.className = 'chat-msg user';
+        uEl.textContent = q;
+        chatBox.appendChild(uEl);
+        chatInput.value = '';
+        chatBox.scrollTop = chatBox.scrollHeight;
+        try {
+            const res = await window.EOC.fetchJson(`/api/incidents/${report.id}/chat/`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ message: q })
+            });
+            const aEl = document.createElement('div');
+            aEl.className = 'chat-msg assistant';
+            aEl.textContent = `${res.assistant_message.content}\n\n— ${res.assistant_message.provider}`;
+            chatBox.appendChild(aEl);
+            chatBox.scrollTop = chatBox.scrollHeight;
+        } catch (err) {
+            window.EOC.showToast(`Chat error: ${err.message}`, 'error');
+        }
+    });
+})();
+</script>
+{% endblock %}

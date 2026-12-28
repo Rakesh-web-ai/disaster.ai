@@ -1,271 +1,242 @@
-import os
-import json
-import ollama
-import google.generativeai as genai
+"""Page views for the Disaster.AI Emergency Operations Center."""
 
-from dotenv import load_dotenv
-from django.shortcuts import render
+from __future__ import annotations
+
+from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth.models import User
+from django.db.models import Q
+from django.shortcuts import get_object_or_404, redirect, render
+
+from .api_views import _parse_bool, _parse_float, _parse_int, build_dashboard_stats
 from .models import DisasterReport
-
-# 🔑 Load env
-load_dotenv()
-
-API_KEY = os.getenv("GEMINI_API_KEY")
-
-if API_KEY:
-    genai.configure(api_key=API_KEY)
+from .services.ai_engine import analyze_incident, check_ai_health
+from .services.geospatial import fetch_nearby_facilities, fetch_weather_telemetry, reverse_geocode
 
 
-# 🏠 HOME
 def index(request):
-    result = None
+    """Command Intake & Multimodal AI Triage Workbench."""
+    initial_report = None
+    form_error = None
 
     if request.method == "POST":
-        text = request.POST.get("text")
-        lat = request.POST.get("latitude")
-        lon = request.POST.get("longitude")
-        image = request.FILES.get("image")
+        description = (request.POST.get("text") or "").strip()
+        lat = _parse_float(request.POST.get("latitude"))
+        lon = _parse_float(request.POST.get("longitude"))
+        location_name = (request.POST.get("location_name") or "").strip()
+        people_affected = _parse_int(request.POST.get("people_affected"), default=1)
+        injuries_reported = _parse_bool(request.POST.get("injuries_reported"))
+        trapped_reported = _parse_bool(request.POST.get("trapped_reported"))
+        engine_mode = (request.POST.get("engine_mode") or "auto").strip().lower()
+        image_file = request.FILES.get("image")
 
-        prompt = f"""
-You are an AI disaster response system.
+        if not description and not image_file:
+            form_error = "Please describe the emergency or upload a scene image."
+        else:
+            image_bytes = None
+            image_mime = None
+            if image_file:
+                image_bytes = image_file.read()
+                image_mime = getattr(image_file, "content_type", "image/jpeg")
+                image_file.seek(0)
 
-STRICT RULES:
-- Always follow format EXACTLY
-- No extra text
+            weather = {}
+            facilities = []
+            if lat is not None and lon is not None:
+                weather = fetch_weather_telemetry(lat, lon)
+                if not location_name:
+                    location_name = reverse_geocode(lat, lon).get("short_name", "")
+                facilities = fetch_nearby_facilities(lat, lon)
 
-FORMAT:
-
-Disaster Type: <Flood / Earthquake / Fire / Cyclone / Landslide / Other>
-Severity: <Low / Medium / High>
-
-Immediate Actions:
-- action 1
-- action 2
-
-Resources Needed:
-- resource 1
-- resource 2
-
-INPUT:
-Location: {lat}, {lon}
-Description: {text}
-"""
-
-        try:
-            raw = ""
-
-            # ==============================
-            # ✅ TRY 1: OLLAMA
-            # ==============================
-            try:
-                print("🧠 Using Ollama...")
-
-                # 🔥 IMPORTANT FIX:
-                # llama3 → TEXT ONLY
-                # llava → IMAGE SUPPORT
-
-                if image:
-                    img_path = "temp.jpg"
-                    with open(img_path, "wb+") as f:
-                        for chunk in image.chunks():
-                            f.write(chunk)
-
-                    response = ollama.chat(
-                        model='llama3',   # ✅ FIXED
-                        messages=[{
-                            'role': 'user',
-                            'content': prompt,
-                            'images': [img_path]
-                        }]
-                    )
-
-                    os.remove(img_path)
-
-                else:
-                    response = ollama.chat(
-                        model='llama3',
-                        messages=[{
-                            'role': 'user',
-                            'content': prompt
-                        }]
-                    )
-
-                raw = response['message']['content']
-
-            except Exception as e:
-                print("⚠ Ollama failed:", e)
-
-                # ==============================
-                # ✅ TRY 2: GEMINI
-                # ==============================
-                if API_KEY:
-                    print("☁ Using Gemini...")
-
-                    try:
-                        model = genai.GenerativeModel("gemini-1.5-flash")
-                        gemini_response = model.generate_content(prompt)
-                        raw = gemini_response.text
-
-                    except Exception as g:
-                        raw = f"AI Error (Gemini): {str(g)}"
-                else:
-                    raw = "No AI available"
-
-            # ==============================
-            # 🧠 CLEAN RAW OUTPUT
-            # ==============================
-            raw = raw.replace("[img-0]", "").strip()
-
-            print("\n🔥 RAW AI RESPONSE:\n", raw)
-
-            # ==============================
-            # 🔥 PARSING (ROBUST)
-            # ==============================
-            disaster_type = "Unknown"
-            severity = "Unknown"
-            actions = []
-            resources = []
-
-            section = None
-
-            for line in raw.split("\n"):
-                line = line.strip()
-
-                # --- HEADERS ---
-                if "disaster type" in line.lower():
-                    disaster_type = line.split(":", 1)[-1].strip()
-
-                elif "severity" in line.lower():
-                    severity = line.split(":", 1)[-1].strip()
-
-                elif "immediate actions" in line.lower():
-                    section = "actions"
-
-                elif "resources needed" in line.lower():
-                    section = "resources"
-
-                # --- BULLETS ---
-                elif line.startswith(("-", "•", "–")):
-                    item = line.replace("-", "").replace("•", "").replace("–", "").strip()
-
-                    if section == "actions":
-                        actions.append(item)
-
-                    elif section == "resources":
-                        resources.append(item)
-
-            # ==============================
-            # 🛠 FALLBACK (SMART)
-            # ==============================
-            text_lower = raw.lower()
-
-            if disaster_type == "Unknown":
-                if "flood" in text_lower:
-                    disaster_type = "Flood"
-                elif "earthquake" in text_lower:
-                    disaster_type = "Earthquake"
-                elif "fire" in text_lower:
-                    disaster_type = "Fire"
-
-            if severity == "Unknown":
-                if "high" in text_lower:
-                    severity = "High"
-                elif "medium" in text_lower:
-                    severity = "Medium"
-                elif "low" in text_lower:
-                    severity = "Low"
-
-            # ==============================
-            # 💾 SAVE
-            # ==============================
-            DisasterReport.objects.create(
-                disaster_type=disaster_type,
-                severity=severity,
-                description=text,
-                latitude=lat,
-                longitude=lon
+            triage = analyze_incident(
+                description=description or "Visual emergency scene uploaded.",
+                lat=lat,
+                lon=lon,
+                location_name=location_name,
+                people_affected=people_affected,
+                injuries_reported=injuries_reported,
+                trapped_reported=trapped_reported,
+                weather_snapshot=weather,
+                image_bytes=image_bytes,
+                image_mime=image_mime,
+                engine_mode=engine_mode,
             )
 
-            # ==============================
-            # 🎨 UI OUTPUT
-            # ==============================
-            severity_class = (
-                "high" if severity.lower() == "high"
-                else "medium" if severity.lower() == "medium"
-                else "low"
+            report = DisasterReport.objects.create(
+                disaster_type=triage["disaster_type"],
+                severity=triage["severity"],
+                description=description or "[Image-based incident submission]",
+                latitude=str(lat) if lat is not None else "",
+                longitude=str(lon) if lon is not None else "",
+                location_name=location_name,
+                status="reported",
+                risk_score=triage["risk_score"],
+                confidence=triage["confidence"],
+                evacuation_posture=triage["evacuation_posture"],
+                people_affected=people_affected,
+                injuries_reported=injuries_reported,
+                trapped_reported=trapped_reported,
+                ai_provider=triage["ai_provider"],
+                ai_summary=triage["summary"],
+                actions_json=triage["immediate_actions"],
+                warnings_json=triage["critical_warnings"],
+                resources_json=triage["resources_needed"],
+                first_aid_json=triage["first_aid_steps"],
+                emergency_contacts_json=triage["emergency_contacts"],
+                weather_snapshot=weather,
+                nearby_facilities_json=facilities,
+                image=image_file if image_file else None,
+                reported_by=request.user if request.user.is_authenticated else None,
+                latency_ms=triage["latency_ms"],
             )
+            initial_report = report.to_dict()
 
-            formatted = f"""
-            <h3>🚨 Disaster Type</h3>
-            <p><b>{disaster_type}</b></p>
+    prefill = {
+        "text": (request.GET.get("prefill") or "").strip(),
+        "lat": _parse_float(request.GET.get("lat")),
+        "lon": _parse_float(request.GET.get("lon")),
+        "location_name": (request.GET.get("location") or "").strip(),
+    }
 
-            <h3>⚠ Severity</h3>
-            <span class="badge {severity_class}">{severity}</span>
-
-            <h3>🛠 Immediate Actions</h3>
-            <ul>
-            {''.join([f'<li>{a}</li>' for a in actions]) if actions else '<li>No data</li>'}
-            </ul>
-
-            <h3>📦 Resources Needed</h3>
-            <ul>
-            {''.join([f'<li>{r}</li>' for r in resources]) if resources else '<li>No data</li>'}
-            </ul>
-            """
-
-            result = formatted
-
-        except Exception as e:
-            result = f"<p style='color:red;'>Error: {str(e)}</p>"
-
-    return render(request, 'index.html', {'result': result})
+    return render(
+        request,
+        "index.html",
+        {
+            "active_nav": "home",
+            "ai_health": check_ai_health(),
+            "initial_report": initial_report,
+            "form_error": form_error,
+            "prefill": prefill,
+        },
+    )
 
 
-# 📊 DASHBOARD
 def dashboard(request):
-    reports = DisasterReport.objects.all()
-
-    total = reports.count()
-    high = reports.filter(severity__iexact="High").count()
-    medium = reports.filter(severity__iexact="Medium").count()
-    low = reports.filter(severity__iexact="Low").count()
-
-    # 🔥 ADD THIS BLOCK HERE
-    locations = [
+    """Real-Time Emergency Operations Command Dashboard."""
+    stats = build_dashboard_stats(days=14)
+    distinct_types = list(
+        DisasterReport.objects.values_list("disaster_type", flat=True).distinct().order_by("disaster_type")
+    )
+    return render(
+        request,
+        "dashboard.html",
         {
-            "lat": float(r.latitude) if r.latitude else 0,
-            "lon": float(r.longitude) if r.longitude else 0,
-            "type": r.disaster_type,
-            "severity": r.severity
-        }
-        for r in reports
-    ]
-
-    # 🔥 ADD locations HERE
-    return render(request, 'dashboard.html', {
-        'total': total,
-        'high': high,
-        'medium': medium,
-        'low': low,
-        'locations': json.dumps(locations)
-    })
+            "active_nav": "dashboard",
+            "stats": stats,
+            "distinct_types": distinct_types,
+            "ai_health": check_ai_health(),
+        },
+    )
 
 
-# 🗂 HISTORY
 def history(request):
-    reports = DisasterReport.objects.all().order_by('-id')
-
-    locations = [
+    """Searchable Incident Archive, Workflow Management, and GIS Exports."""
+    reports = DisasterReport.objects.all().order_by("-created_at", "-id")
+    distinct_types = list(
+        DisasterReport.objects.values_list("disaster_type", flat=True).distinct().order_by("disaster_type")
+    )
+    legacy_unknown_count = DisasterReport.objects.filter(
+        Q(disaster_type__iexact="Unknown") | Q(severity__iexact="Unknown")
+    ).count()
+    serialized = [r.to_dict() for r in reports]
+    return render(
+        request,
+        "history.html",
         {
-            "lat": float(r.latitude) if r.latitude else 0,
-            "lon": float(r.longitude) if r.longitude else 0,
-            "type": r.disaster_type,
-            "severity": r.severity
-        }
-        for r in reports
-    ]
+            "active_nav": "history",
+            "reports_data": serialized,
+            "total_count": reports.count(),
+            "distinct_types": distinct_types,
+            "legacy_unknown_count": legacy_unknown_count,
+            "ai_health": check_ai_health(),
+        },
+    )
 
-    return render(request, 'history.html', {
-        'reports': reports,
-        'locations': json.dumps(locations)
-    })
+
+def radar(request):
+    """Live Global & Local Hazard Radar (USGS Seismic + NASA EONET + Weather Risk)."""
+    return render(
+        request,
+        "radar.html",
+        {
+            "active_nav": "radar",
+            "ai_health": check_ai_health(),
+        },
+    )
+
+
+def incident_detail(request, report_id: int):
+    """Standalone printable Incident Command Brief & Survival Copilot thread."""
+    report = get_object_or_404(DisasterReport, pk=report_id)
+    chat_messages = [m.to_dict() for m in report.chat_messages.all()]
+    return render(
+        request,
+        "incident_detail.html",
+        {
+            "active_nav": "history",
+            "report": report,
+            "report_data": report.to_dict(),
+            "chat_messages": chat_messages,
+            "ai_health": check_ai_health(),
+        },
+    )
+
+
+def login_view(request):
+    """Operator Login & Registration Portal with live EOC telemetry summary."""
+    if request.user.is_authenticated and request.method == "GET":
+        return redirect("home")
+
+    auth_error = None
+    active_tab = request.POST.get("mode", request.GET.get("mode", "login"))
+
+    if request.method == "POST":
+        username = (request.POST.get("username") or "").strip()
+        password = request.POST.get("password") or ""
+
+        if active_tab == "register":
+            email = (request.POST.get("email") or "").strip()
+            confirm = request.POST.get("confirm_password") or ""
+            if len(username) < 3:
+                auth_error = "Username must be at least 3 characters."
+            elif len(password) < 6:
+                auth_error = "Password must be at least 6 characters."
+            elif password != confirm:
+                auth_error = "Passwords do not match."
+            elif User.objects.filter(username__iexact=username).exists():
+                auth_error = f"Operator ID '{username}' is already registered."
+            else:
+                user = User.objects.create_user(username=username, email=email, password=password)
+                login(request, user)
+                return redirect(request.GET.get("next") or "home")
+        else:
+            user = authenticate(request, username=username, password=password)
+            if user is not None:
+                login(request, user)
+                return redirect(request.GET.get("next") or "home")
+            auth_error = "Invalid operator credentials. Verify username and password."
+
+    total_reports = DisasterReport.objects.count()
+    active_urgent = (
+        DisasterReport.objects.filter(severity__in=["Critical", "High"])
+        .exclude(status="resolved")
+        .count()
+    )
+
+    return render(
+        request,
+        "login.html",
+        {
+            "active_nav": "login",
+            "active_tab": active_tab,
+            "auth_error": auth_error,
+            "total_reports": total_reports,
+            "active_urgent": active_urgent,
+            "ai_health": check_ai_health(),
+        },
+    )
+
+
+def logout_view(request):
+    """Sign out current operator and return to Login portal."""
+    logout(request)
+    return redirect("login")

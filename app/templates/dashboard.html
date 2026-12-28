@@ -1,245 +1,150 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <title>AI Disaster Dashboard</title>
+{% extends 'base.html' %}
+{% load static %}
 
-    <!-- Fonts -->
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;500;700&display=swap" rel="stylesheet">
+{% block title %}Operations Dashboard — Disaster.AI EOC{% endblock %}
 
-    <!-- Chart.js -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-
-    <!-- Leaflet Map -->
-    <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
-    <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
-
-    <style>
-        body {
-            font-family: 'Poppins', sans-serif;
-            margin: 0;
-            background: linear-gradient(135deg, #1f1c2c, #928dab);
-            color: #ffffff;
-        }
-
-        /* NAVBAR */
-        .navbar {
-            padding: 15px 40px;
-            display: flex;
-            justify-content: space-between;
-            background: rgba(0,0,0,0.4);
-            backdrop-filter: blur(10px);
-        }
-
-        .navbar a {
-            color: #ffffff;
-            margin-left: 20px;
-            text-decoration: none;
-            font-weight: 500;
-        }
-
-        .container {
-            width: 90%;
-            margin: 20px auto;
-        }
-
-        /* GRID */
-        .grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-            gap: 20px;
-        }
-
-        /* 🔥 FIXED CARD */
-        .card {
-            background: rgba(0, 0, 0, 0.5);   /* DARKER */
-            backdrop-filter: blur(12px);
-            border-radius: 18px;
-            padding: 20px;
-            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
-            transition: 0.3s;
-        }
-
-        .card:hover {
-            transform: translateY(-5px);
-        }
-
-        .stat {
-            font-size: 30px;
-            font-weight: bold;
-        }
-
-        h2, h3 {
-            color: #ffffff;
-            text-shadow: 0 0 10px rgba(255,255,255,0.2);
-        }
-
-        .high { color: #ff4d4d; }
-        .medium { color: #ffa500; }
-        .low { color: #4caf50; }
-
-        /* ALERT */
-        .alert {
-            background: rgba(255, 0, 0, 0.25);
-            border-left: 5px solid red;
-            padding: 10px;
-            margin-bottom: 20px;
-            animation: blink 1s infinite;
-        }
-
-        @keyframes blink {
-            50% { opacity: 0.5; }
-        }
-
-        #map {
-            height: 300px;
-            border-radius: 10px;
-        }
-
-        canvas {
-            max-height: 250px;
-        }
-    </style>
-</head>
-
-<body>
-
-<div class="navbar">
-    <h2>🚨 AI Disaster Dashboard</h2>
+{% block content %}
+<div class="page-hero">
     <div>
-        <a href="/">Home</a>
-        <a href="/history/">History</a>
+        <h1>Emergency Operations Dashboard</h1>
+        <p>Live database telemetry, severity distribution, real incident velocity trends &amp; responder dispatch queue.</p>
+    </div>
+    <div class="chip-row" style="margin-bottom:0;">
+        <select id="dash-days" class="select" style="width:auto;">
+            <option value="7">Last 7 Days</option>
+            <option value="14" selected>Last 14 Days</option>
+            <option value="30">Last 30 Days</option>
+            <option value="90">Last 90 Days</option>
+        </select>
+        <select id="dash-severity" class="select" style="width:auto;">
+            <option value="all">All Severities</option>
+            <option value="Critical">Critical</option>
+            <option value="High">High</option>
+            <option value="Medium">Medium</option>
+            <option value="Low">Low</option>
+        </select>
+        <select id="dash-type" class="select" style="width:auto;">
+            <option value="all">All Disaster Types</option>
+            {% for dt in distinct_types %}
+            <option value="{{ dt }}">{{ dt }}</option>
+            {% endfor %}
+        </select>
+        <button type="button" class="btn btn-sm" id="live-poll-btn" data-live="on">Live Poll: 15s</button>
+        <a href="/api/export/csv/" class="btn btn-sm">Export CSV</a>
+        <a href="/api/export/geojson/" class="btn btn-sm">Export GeoJSON</a>
     </div>
 </div>
 
-<div class="container">
-
-    {% if high > 0 %}
-    <div class="alert">
-        🚨 High Severity Cases Detected: {{ high }}
+{% if stats.legacy_unknown_count > 0 %}
+<div class="alert-banner info" id="legacy-banner">
+    <div>
+        <b>Data Quality Notice:</b> Found <span class="mono">{{ stats.legacy_unknown_count }}</span> legacy report(s) saved as <code>Unknown</code> before the Hybrid AI upgrade.
     </div>
-    {% endif %}
+    <button type="button" class="btn btn-primary btn-sm" id="retriage-legacy-btn">Re-Triage Legacy Unknown Reports</button>
+</div>
+{% endif %}
 
-    <!-- STATS -->
-    <div class="grid">
-        <div class="card">
-            <div>Total Reports</div>
-            <div class="stat">{{ total }}</div>
-        </div>
-
-        <div class="card">
-            <div>High</div>
-            <div class="stat high">{{ high }}</div>
-        </div>
-
-        <div class="card">
-            <div>Medium</div>
-            <div class="stat medium">{{ medium }}</div>
-        </div>
-
-        <div class="card">
-            <div>Low</div>
-            <div class="stat low">{{ low }}</div>
-        </div>
+<div class="alert-banner" id="urgent-alert-banner" {% if stats.urgent_active == 0 %}style="display:none;"{% endif %}>
+    <div>
+        <b>Active High/Critical Incidents Requiring Response:</b>
+        <span class="mono" id="urgent-active-count">{{ stats.urgent_active }}</span> unresolved urgent case(s)
     </div>
-
-    <!-- 📊 CHART -->
-    <div class="card" style="margin-top:20px;">
-        <h3>📊 Severity Distribution</h3>
-        <canvas id="severityChart"></canvas>
-    </div>
-
-    <!-- 📈 TREND -->
-    <div class="card" style="margin-top:20px;">
-        <h3>📈 Reports Trend</h3>
-        <canvas id="trendChart"></canvas>
-    </div>
-
-    <!-- 🌍 MAP -->
-    <div class="card" style="margin-top:20px;">
-        <h3>🌍 Disaster Locations</h3>
-        <div id="map"></div>
-    </div>
-
+    <a href="#dispatch-queue" class="btn btn-sos btn-sm">Jump to Dispatch Queue</a>
 </div>
 
-<script>
-// =====================
-// 📊 Doughnut Chart
-// =====================
-new Chart(document.getElementById('severityChart'), {
-    type: 'doughnut',
-    data: {
-        labels: ['High', 'Medium', 'Low'],
-        datasets: [{
-            data: [{{ high }}, {{ medium }}, {{ low }}],
-            backgroundColor: ['#ff4d4d','#ffa500','#4caf50']
-        }]
-    },
-    options: {
-        plugins: {
-            legend: {
-                labels: {
-                    color: 'white'   // 🔥 FIX
-                }
-            }
-        }
-    }
-});
+<!-- KPI GRID -->
+<div class="kpi-grid">
+    <div class="kpi-card">
+        <div class="kpi-label">Total Incidents</div>
+        <div class="kpi-value" id="kpi-total">{{ stats.total }}</div>
+        <div class="kpi-foot"><span class="mono" id="kpi-24h">{{ stats.last_24h }}</span> logged in last 24h</div>
+    </div>
+    <div class="kpi-card critical">
+        <div class="kpi-label">Critical &amp; High</div>
+        <div class="kpi-value" style="color:var(--critical);" id="kpi-urgent">{{ stats.critical|add:stats.high }}</div>
+        <div class="kpi-foot"><span class="mono" id="kpi-crit-only">{{ stats.critical }}</span> Critical &bull; <span class="mono" id="kpi-high-only">{{ stats.high }}</span> High</div>
+    </div>
+    <div class="kpi-card high">
+        <div class="kpi-label">Dispatched / Active</div>
+        <div class="kpi-value" style="color:var(--high);" id="kpi-dispatched">{{ stats.status_counts.dispatched }}</div>
+        <div class="kpi-foot"><span class="mono" id="kpi-reported">{{ stats.status_counts.reported }}</span> Reported &bull; <span class="mono" id="kpi-verified">{{ stats.status_counts.verified }}</span> Verified</div>
+    </div>
+    <div class="kpi-card low">
+        <div class="kpi-label">Resolved Cases</div>
+        <div class="kpi-value" style="color:var(--low);" id="kpi-resolved">{{ stats.status_counts.resolved }}</div>
+        <div class="kpi-foot">Avg Risk Score: <span class="mono" id="kpi-risk">{{ stats.avg_risk_score }}</span>/100</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-label">AI Triage Telemetry</div>
+        <div class="kpi-value" style="color:var(--cyan);" id="kpi-conf">{{ stats.avg_confidence }}%</div>
+        <div class="kpi-foot">Avg Latency: <span class="mono" id="kpi-latency">{{ stats.avg_latency_ms }}</span> ms</div>
+    </div>
+</div>
 
-// =====================
-// 📈 Trend Chart
-// =====================
-new Chart(document.getElementById('trendChart'), {
-    type: 'line',
-    data: {
-        labels: ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'],
-        datasets: [{
-            label: 'Reports',
-            data: [3,5,2,8,6,9,4],
-            borderColor: '#00eaff',
-            tension: 0.4
-        }]
-    },
-    options: {
-        plugins: {
-            legend: {
-                labels: {
-                    color: 'white'
-                }
-            }
-        },
-        scales: {
-            x: {
-                ticks: { color: 'white' }
-            },
-            y: {
-                ticks: { color: 'white' }
-            }
-        }
-    }
-});
+<!-- CHARTS -->
+<div class="charts-grid">
+    <div class="panel">
+        <div class="panel-header">
+            <div class="panel-title">Real Incident Volume Trend</div>
+            <span class="small muted">Live DB Aggregation</span>
+        </div>
+        <canvas id="trendChart" height="190"></canvas>
+    </div>
 
-// =====================
-// 🌍 MAP
-// =====================
-var map = L.map('map').setView([20, 78], 4);
+    <div class="panel">
+        <div class="panel-header">
+            <div class="panel-title">Severity Split</div>
+        </div>
+        <canvas id="severityChart" height="190"></canvas>
+    </div>
 
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png')
-.addTo(map);
+    <div class="panel">
+        <div class="panel-header">
+            <div class="panel-title">Top Hazard Categories</div>
+        </div>
+        <canvas id="typeChart" height="190"></canvas>
+    </div>
+</div>
 
-var locations = {{ locations|safe }};
+<!-- TACTICAL MAP -->
+<div class="panel" style="margin-bottom:1.25rem;">
+    <div class="panel-header">
+        <div class="panel-title">Tactical Incident Map</div>
+        <div class="chip-row" style="margin-bottom:0;">
+            <button type="button" class="btn btn-sm" id="fit-markers-btn">Fit All Incidents</button>
+            <button type="button" class="btn btn-sm" id="toggle-usgs-btn">Overlay Live USGS Quakes</button>
+        </div>
+    </div>
+    <div id="map" class="map-box tall"></div>
+</div>
 
-locations.forEach(loc => {
-    let color = loc.severity === "High" ? "red" :
-                loc.severity === "Medium" ? "orange" : "green";
+<!-- DISPATCH QUEUE -->
+<div class="panel" id="dispatch-queue">
+    <div class="panel-header">
+        <div class="panel-title">Live Responder Dispatch Queue</div>
+        <span class="small muted">Update status inline in real time</span>
+    </div>
+    <div class="table-wrap">
+        <table class="eoc-table">
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Hazard &amp; Location</th>
+                    <th>Severity / Risk</th>
+                    <th>AI Engine</th>
+                    <th>Status</th>
+                    <th>Logged</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody id="dispatch-tbody"></tbody>
+        </table>
+    </div>
+</div>
 
-    L.circleMarker([loc.lat, loc.lon], {
-        color: color,
-        radius: 8
-    }).addTo(map)
-    .bindPopup(`<b>${loc.type}</b><br>${loc.severity}`);
-});
-</script>
+{{ stats|json_script:"initial-dashboard-stats" }}
+{% endblock %}
 
-</body>
-</html>
+{% block scripts %}
+<script src="{% static 'js/dashboard.js' %}?v=3"></script>
+{% endblock %}

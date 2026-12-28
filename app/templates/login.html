@@ -1,0 +1,157 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Operator Login — Disaster.AI EOC{% endblock %}
+{% block body_class %}page-login{% endblock %}
+
+{% block content %}
+<div class="auth-shell">
+    <!-- LEFT: REAL DISASTER OPERATIONS SHOWCASE -->
+    <section class="auth-showcase panel">
+        <div class="auth-hero-media">
+            <img src="{% static 'img/login_eoc_bg.jpg' %}" alt="Emergency Operations Command Floor">
+            <div class="auth-hero-overlay">
+                <span class="badge badge-cyan">Live Command Access</span>
+                <h1 style="margin-top:0.55rem;font-size:1.75rem;">Real-Time AI Disaster Response & Dispatch</h1>
+                <p class="muted" style="margin:0.35rem 0 0;">
+                    Multimodal scene triage, hyperlocal weather & seismic radar, and instant emergency facility routing.
+                </p>
+            </div>
+        </div>
+
+        <div class="three-col" style="margin-top:1rem;">
+            <div class="kpi-card" style="padding:0.8rem 0.95rem;">
+                <div class="kpi-label">Logged Incidents</div>
+                <div class="kpi-value" style="font-size:1.55rem;">{{ total_reports }}</div>
+                <div class="kpi-foot">Real-time database</div>
+            </div>
+            <div class="kpi-card critical" style="padding:0.8rem 0.95rem;">
+                <div class="kpi-label">Urgent Active</div>
+                <div class="kpi-value" style="font-size:1.55rem;color:var(--critical);">{{ active_urgent }}</div>
+                <div class="kpi-foot">Critical & High</div>
+            </div>
+            <div class="kpi-card low" style="padding:0.8rem 0.95rem;">
+                <div class="kpi-label">AI Uptime Mode</div>
+                <div class="kpi-value" style="font-size:1.15rem;color:var(--low);padding-top:0.25rem;">Hybrid + Offline</div>
+                <div class="kpi-foot">Zero downtime</div>
+            </div>
+        </div>
+
+        <div style="margin-top:1rem;">
+            <div class="small muted" style="margin-bottom:0.5rem;">ACTIVE RESPONSE DOMAINS</div>
+            <div class="auth-photo-strip">
+                <div class="auth-mini-card">
+                    <img src="{% static 'img/disaster_flood.jpg' %}" alt="Flood Rescue">
+                    <span>Flood Rescue</span>
+                </div>
+                <div class="auth-mini-card">
+                    <img src="{% static 'img/disaster_earthquake.jpg' %}" alt="Earthquake USAR">
+                    <span>Seismic USAR</span>
+                </div>
+                <div class="auth-mini-card">
+                    <img src="{% static 'img/disaster_fire.jpg' %}" alt="Structure Fire">
+                    <span>Fire Suppression</span>
+                </div>
+                <div class="auth-mini-card">
+                    <img src="{% static 'img/disaster_hazmat.jpg' %}" alt="Hazmat Containment">
+                    <span>Hazmat Response</span>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- RIGHT: LOGIN & REGISTRATION CARD -->
+    <section class="auth-card panel">
+        <div class="panel-header" style="margin-bottom:0.85rem;">
+            <div>
+                <h2 style="margin:0;">Operator Access Portal</h2>
+                <p class="small muted" style="margin:0.2rem 0 0;">Sign in to track responder actions, or continue directly in Citizen SOS mode.</p>
+            </div>
+        </div>
+
+        <div class="auth-tabs" role="tablist">
+            <button type="button" class="auth-tab {% if active_tab != 'register' %}active{% endif %}" data-auth-tab="login">Sign In</button>
+            <button type="button" class="auth-tab {% if active_tab == 'register' %}active{% endif %}" data-auth-tab="register">Register Operator</button>
+        </div>
+
+        {% if auth_error %}
+        <div class="alert-banner" style="margin-bottom:0.9rem;">
+            <span>{{ auth_error }}</span>
+        </div>
+        {% endif %}
+
+        <!-- LOGIN FORM -->
+        <form method="POST" action="/login/" id="form-login" style="{% if active_tab == 'register' %}display:none;{% endif %}">
+            {% csrf_token %}
+            <input type="hidden" name="mode" value="login">
+
+            <div style="margin-bottom:0.85rem;">
+                <label class="field-label" for="login-username">Operator Username</label>
+                <input type="text" id="login-username" name="username" class="input" placeholder="e.g. commander_rakesh" required autocomplete="username">
+            </div>
+
+            <div style="margin-bottom:1rem;">
+                <label class="field-label" for="login-password">Password</label>
+                <input type="password" id="login-password" name="password" class="input" placeholder="Enter operator password" required autocomplete="current-password">
+            </div>
+
+            <button type="submit" class="btn btn-primary" style="width:100%;">Sign In to Command Center</button>
+        </form>
+
+        <!-- REGISTER FORM -->
+        <form method="POST" action="/login/" id="form-register" style="{% if active_tab != 'register' %}display:none;{% endif %}">
+            {% csrf_token %}
+            <input type="hidden" name="mode" value="register">
+
+            <div style="margin-bottom:0.75rem;">
+                <label class="field-label" for="reg-username">Choose Operator ID</label>
+                <input type="text" id="reg-username" name="username" class="input" placeholder="Min. 3 characters" required autocomplete="username">
+            </div>
+
+            <div style="margin-bottom:0.75rem;">
+                <label class="field-label" for="reg-email">Email (Optional)</label>
+                <input type="email" id="reg-email" name="email" class="input" placeholder="operator@agency.org" autocomplete="email">
+            </div>
+
+            <div class="form-row" style="margin-top:0;margin-bottom:1rem;">
+                <div>
+                    <label class="field-label" for="reg-password">Password</label>
+                    <input type="password" id="reg-password" name="password" class="input" placeholder="Min. 6 chars" required autocomplete="new-password">
+                </div>
+                <div>
+                    <label class="field-label" for="reg-confirm">Confirm</label>
+                    <input type="password" id="reg-confirm" name="confirm_password" class="input" placeholder="Repeat password" required autocomplete="new-password">
+                </div>
+            </div>
+
+            <button type="submit" class="btn btn-primary" style="width:100%;">Create Operator Account</button>
+        </form>
+
+        <div class="auth-divider"><span>OR IN ACTIVE EMERGENCY</span></div>
+
+        <a href="/" class="btn" style="width:100%;">
+            Continue as Citizen Responder (No Login Required)
+        </a>
+    </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const tabs = document.querySelectorAll('[data-auth-tab]');
+    const loginForm = document.getElementById('form-login');
+    const regForm = document.getElementById('form-register');
+
+    tabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+            const target = tab.getAttribute('data-auth-tab');
+            tabs.forEach((t) => t.classList.remove('active'));
+            tab.classList.add('active');
+            loginForm.style.display = target === 'login' ? 'block' : 'none';
+            regForm.style.display = target === 'register' ? 'block' : 'none';
+        });
+    });
+});
+</script>
+{% endblock %}

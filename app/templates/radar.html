@@ -1,0 +1,63 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Live Hazard Radar — Disaster.AI EOC{% endblock %}
+
+{% block content %}
+<div class="page-hero">
+    <div>
+        <h1>Live Global &amp; Local Hazard Radar</h1>
+        <p>Real-time telemetry from USGS Seismic GeoJSON, NASA EONET Open Hazards, and Open-Meteo hyperlocal weather risk scanning.</p>
+    </div>
+    <div class="chip-row" style="margin-bottom:0;">
+        <button type="button" class="btn btn-sm" id="radar-locate-btn">Scan My Location</button>
+        <button type="button" class="btn btn-primary btn-sm" id="radar-refresh-btn">Refresh Live Feeds</button>
+    </div>
+</div>
+
+<!-- LOCAL RISK SCANNER -->
+<div class="panel" style="margin-bottom:1.25rem;">
+    <div class="panel-header">
+        <div class="panel-title">Hyperlocal Weather &amp; Proximity Risk Scanner</div>
+        <div style="display:flex;gap:0.5rem;">
+            <input type="text" id="radar-city-input" class="input" placeholder="Scan any city (e.g. Tokyo, Chennai, Miami)..." style="min-width:240px;">
+            <button type="button" class="btn btn-sm" id="radar-city-btn">Scan</button>
+        </div>
+    </div>
+    <div id="local-scan-result" class="small muted">Click "Scan My Location" or enter any city to inspect live rainfall, wind gusts, seismic proximity &amp; nearest hospitals.</div>
+</div>
+
+<!-- GLOBAL RADAR MAP -->
+<div class="panel" style="margin-bottom:1.25rem;">
+    <div class="panel-header">
+        <div class="panel-title">Global Real-Time Hazard Map (USGS + NASA EONET)</div>
+        <div class="chip-row" style="margin-bottom:0;">
+            <span class="badge badge-high">USGS Seismic M2.5+</span>
+            <span class="badge badge-cyan">NASA EONET Natural Hazards</span>
+        </div>
+    </div>
+    <div id="radar-map" class="map-box tall"></div>
+</div>
+
+<div class="two-col">
+    <div class="panel">
+        <div class="panel-header">
+            <div class="panel-title">USGS Live Earthquakes (Past 24h)</div>
+            <span class="badge badge-high mono" id="usgs-count">Loading...</span>
+        </div>
+        <div id="usgs-list" style="max-height:420px;overflow-y:auto;"></div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-header">
+            <div class="panel-title">NASA EONET Active Events</div>
+            <span class="badge badge-cyan mono" id="eonet-count">Loading...</span>
+        </div>
+        <div id="eonet-list" style="max-height:420px;overflow-y:auto;"></div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{% static 'js/radar.js' %}?v=3"></script>
+{% endblock %}

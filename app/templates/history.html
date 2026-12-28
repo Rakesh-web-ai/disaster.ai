@@ -1,167 +1,99 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <title>Disaster History</title>
+{% extends 'base.html' %}
+{% load static %}
 
-    <!-- FONT -->
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;500;700&display=swap" rel="stylesheet">
+{% block title %}Incident Archive — Disaster.AI EOC{% endblock %}
 
-    <!-- LEAFLET -->
-    <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
-    <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
-
-    <style>
-        body {
-            font-family: 'Poppins', sans-serif;
-            margin: 0;
-            background: linear-gradient(135deg, #1f1c2c, #928dab);
-            color: white;
-        }
-
-        /* NAVBAR */
-        .navbar {
-            padding: 15px 40px;
-            display: flex;
-            justify-content: space-between;
-            background: rgba(0,0,0,0.4);
-            backdrop-filter: blur(10px);
-        }
-
-        .navbar a {
-            color: white;
-            text-decoration: none;
-            margin-left: 20px;
-        }
-
-        .container {
-            width: 90%;
-            margin: 20px auto;
-        }
-
-        /* CARD */
-        .card {
-            background: rgba(0,0,0,0.5);
-            backdrop-filter: blur(12px);
-            border-radius: 18px;
-            padding: 20px;
-            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
-            margin-bottom: 20px;
-        }
-
-        /* MAP */
-        #map {
-            height: 400px;
-            border-radius: 12px;
-        }
-
-        /* REPORT ITEM */
-        .report {
-            padding: 15px;
-            border-radius: 12px;
-            margin-bottom: 15px;
-            background: rgba(255,255,255,0.05);
-            transition: 0.3s;
-        }
-
-        .report:hover {
-            transform: translateY(-3px);
-            background: rgba(255,255,255,0.1);
-        }
-
-        /* BADGES */
-        .badge {
-            padding: 5px 10px;
-            border-radius: 8px;
-            font-size: 12px;
-            font-weight: 500;
-        }
-
-        .high { background: #ff4d4d; }
-        .medium { background: #ffa500; }
-        .low { background: #4caf50; }
-
-        h2, h3 {
-            text-shadow: 0 0 10px rgba(255,255,255,0.2);
-        }
-    </style>
-</head>
-
-<body>
-
-<div class="navbar">
-    <h2>🗂 Disaster History</h2>
+{% block content %}
+<div class="page-hero">
     <div>
-        <a href="/">Home</a>
-        <a href="/dashboard/">Dashboard</a>
+        <h1>Incident Archive &amp; GIS Export</h1>
+        <p>Search historical emergencies, update response statuses, inspect scene imagery, or export datasets to CSV / GeoJSON.</p>
+    </div>
+    <div class="chip-row" style="margin-bottom:0;">
+        <a href="/api/export/csv/" id="export-csv-btn" class="btn btn-sm">Export CSV</a>
+        <a href="/api/export/geojson/" id="export-geojson-btn" class="btn btn-sm">Export GeoJSON</a>
     </div>
 </div>
 
-<div class="container">
-
-<!-- 🌍 MAP -->
-<div class="card">
-    <h3>🌍 Disaster Map</h3>
-    <div id="map"></div>
-</div>
-
-<!-- 📜 REPORT LIST -->
-<div class="card">
-    <h3>📜 Past Reports</h3>
-
-    {% for r in reports %}
-    <div class="report">
-
-        <b>{{ r.disaster_type }}</b>
-
-        <span class="badge 
-            {% if r.severity == 'High' %}high
-            {% elif r.severity == 'Medium' %}medium
-            {% else %}low
-            {% endif %}
-        ">
-            {{ r.severity }}
-        </span>
-
-        <p style="margin-top:8px; opacity:0.8;">
-            {{ r.description }}
-        </p>
-
+{% if legacy_unknown_count > 0 %}
+<div class="alert-banner info" id="history-legacy-banner">
+    <div>
+        <b>Legacy Data Upgrade Available:</b> <span class="mono">{{ legacy_unknown_count }}</span> historical report(s) contain <code>Unknown</code> fields from the previous parser.
     </div>
-    {% endfor %}
+    <button type="button" class="btn btn-primary btn-sm" id="history-retriage-btn">Re-Triage Legacy Unknown Reports</button>
+</div>
+{% endif %}
 
+<!-- FILTER BAR -->
+<div class="panel" style="margin-bottom:1.25rem;">
+    <div class="form-row" style="margin-top:0;">
+        <div style="grid-column:span 2;">
+            <label class="field-label" for="hist-search">Search Keyword / Location</label>
+            <input type="text" id="hist-search" class="input" placeholder="Search description, place, disaster type, notes...">
+        </div>
+        <div>
+            <label class="field-label" for="hist-severity">Severity</label>
+            <select id="hist-severity" class="select">
+                <option value="all">All Severities</option>
+                <option value="Critical">Critical</option>
+                <option value="High">High</option>
+                <option value="Medium">Medium</option>
+                <option value="Low">Low</option>
+                <option value="Unknown">Unknown</option>
+            </select>
+        </div>
+        <div>
+            <label class="field-label" for="hist-status">Status</label>
+            <select id="hist-status" class="select">
+                <option value="all">All Statuses</option>
+                <option value="reported">Reported</option>
+                <option value="verified">Verified</option>
+                <option value="dispatched">Dispatched</option>
+                <option value="resolved">Resolved</option>
+            </select>
+        </div>
+        <div>
+            <label class="field-label" for="hist-type">Disaster Type</label>
+            <select id="hist-type" class="select">
+                <option value="all">All Types</option>
+                {% for dt in distinct_types %}
+                <option value="{{ dt }}">{{ dt }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div>
+            <label class="field-label" for="hist-sort">Sort Order</label>
+            <select id="hist-sort" class="select">
+                <option value="newest">Newest First</option>
+                <option value="risk">Highest Risk Score</option>
+                <option value="oldest">Oldest First</option>
+            </select>
+        </div>
+    </div>
 </div>
 
+<!-- MAP + REPORT LIST -->
+<div class="two-col" style="align-items:start;">
+    <div class="panel">
+        <div class="panel-header">
+            <div class="panel-title">Filtered Geospatial Map</div>
+            <span class="small muted mono" id="map-pin-count">0 pins</span>
+        </div>
+        <div id="history-map" class="map-box tall"></div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-header">
+            <div class="panel-title">Incident Records</div>
+            <span class="badge badge-cyan mono" id="hist-count">{{ total_count }} shown</span>
+        </div>
+        <div id="history-list" style="max-height:560px;overflow-y:auto;padding-right:0.25rem;"></div>
+    </div>
 </div>
 
-<script>
-// 🌍 MAP INIT
-var map = L.map('map').setView([20, 78], 5);
+{{ reports_data|json_script:"initial-history-reports" }}
+{% endblock %}
 
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png')
-.addTo(map);
-
-// 📍 DATA FROM DJANGO
-const locations = {{ locations|safe }};
-
-// 🎯 MARKERS
-locations.forEach(loc => {
-    if (loc.lat && loc.lon) {
-
-        let color = loc.severity === "High" ? "red" :
-                    loc.severity === "Medium" ? "orange" : "green";
-
-        L.circleMarker([loc.lat, loc.lon], {
-            color: color,
-            radius: 8,
-            fillOpacity: 0.8
-        })
-        .addTo(map)
-        .bindPopup(
-            `<b>${loc.type}</b><br>Severity: ${loc.severity}`
-        );
-    }
-});
-</script>
-
-</body>
-</html>
+{% block scripts %}
+<script src="{% static 'js/history.js' %}?v=3"></script>
+{% endblock %}
